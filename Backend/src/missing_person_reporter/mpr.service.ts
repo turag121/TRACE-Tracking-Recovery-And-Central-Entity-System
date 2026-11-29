@@ -26,6 +26,7 @@ import { FoundPersonDto } from './dto/found-person.dto';
 import { MprLoginDto } from './dto/mpr-login.dto';
 import { MprRegistrationDto } from './dto/mpr-registration.dto';
 import { CreateReportDto, UpdateReportDto } from './dto/report.dto';
+import { ChangeMprPasswordDto } from './dto/change-mpr-password.dto';
 
 @Injectable()
 export class MprService {
@@ -282,6 +283,16 @@ async completeRegistration(verificationToken: string, otp: string) {
   async getNotifications(userId: string) {
     await this.getMpr(userId);
     return this.notificationRepo.find({ where: { userId }, order: { createdAt: 'DESC' } });
+  }
+
+  async changePassword(userId: string, dto: ChangeMprPasswordDto) {
+    const user = await this.getMpr(userId);
+    if (!(await bcrypt.compare(dto.currentPassword, user.password))) {
+      throw new UnauthorizedException('Current password is incorrect');
+    }
+    user.password = await bcrypt.hash(dto.newPassword, 10);
+    await this.userRepo.save(user);
+    return { message: 'Password changed successfully' };
   }
 
   private async getMpr(userId: string) {

@@ -17,6 +17,13 @@ export default function LoginForm() {
   const [resetLoading, setResetLoading] = useState(false);
   const [resetMessage, setResetMessage] = useState("");
   const [resetError, setResetError] = useState("");
+  const [resetStep, setResetStep] = useState<"request" | "otp" | "password" | "success">("request");
+  const [resetToken, setResetToken] = useState("");
+  const [resetOtp, setResetOtp] = useState("");
+  const [resetAuthorization, setResetAuthorization] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [resetPasswordsVisible, setResetPasswordsVisible] = useState(false);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -49,14 +56,93 @@ export default function LoginForm() {
     setResetLoading(true);
 
     try {
-      await api.post("/auth/forgot-password", { email: resetEmail.trim() });
+      const { data } = await api.post<{ verificationToken?: string }>("/auth/forgot-password", {
+        email: resetEmail.trim(),
+      });
       setResetMessage(
         "If an eligible account exists, a password reset code has been sent to that email.",
       );
+      if (data.verificationToken) {
+        setResetToken(data.verificationToken);
+        setResetStep("otp");
+      }
     } catch (requestError: unknown) {
       setResetError(
         getApiErrorMessage(requestError) ||
           "Unable to request a reset code right now. Please try again.",
+      );
+    } finally {
+      setResetLoading(false);
+    }
+  }
+
+  async function handleVerifyOtp(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setResetError("");
+    setResetMessage("");
+    setResetLoading(true);
+    try {
+      const { data } = await api.post<{ resetToken: string }>("/auth/verify-reset-otp", {
+        verificationToken: resetToken,
+        otp: resetOtp,
+      });
+      setResetAuthorization(data.resetToken);
+      setResetStep("password");
+    } catch (requestError: unknown) {
+      setResetError(
+        getApiErrorMessage(requestError) ||
+          "The reset code is invalid or has expired.",
+      );
+    } finally {
+      setResetLoading(false);
+    }
+  }
+
+  async function handleResendOtp() {
+    setResetError("");
+    setResetMessage("");
+    setResetLoading(true);
+    try {
+      const { data } = await api.post<{ verificationToken: string }>(
+        "/auth/resend-password-reset-otp",
+        { verificationToken: resetToken },
+      );
+      setResetToken(data.verificationToken);
+      setResetOtp("");
+      setResetMessage("A new reset code has been sent.");
+    } catch (requestError: unknown) {
+      setResetError(
+        getApiErrorMessage(requestError) ||
+          "Unable to resend the reset code.",
+      );
+    } finally {
+      setResetLoading(false);
+    }
+  }
+
+  async function handleResetPassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setResetError("");
+    setResetMessage("");
+    if (newPassword.length < 8) {
+      setResetError("Your new password must be at least 8 characters.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setResetError("The new passwords do not match.");
+      return;
+    }
+    setResetLoading(true);
+    try {
+      await api.post("/auth/reset-password", {
+        resetToken: resetAuthorization,
+        newPassword,
+      });
+      setResetStep("success");
+    } catch (requestError: unknown) {
+      setResetError(
+        getApiErrorMessage(requestError) ||
+          "Unable to reset your password.",
       );
     } finally {
       setResetLoading(false);
@@ -143,6 +229,12 @@ export default function LoginForm() {
                 setResetOpen(true);
                 setResetMessage("");
                 setResetError("");
+                setResetStep("request");
+                setResetToken("");
+                setResetAuthorization("");
+                setResetOtp("");
+                setNewPassword("");
+                setConfirmPassword("");
               }}
               className="text-sm font-semibold text-teal-700 hover:text-teal-900 hover:underline"
             >
@@ -189,29 +281,57 @@ export default function LoginForm() {
               ×
             </button>
             <p className="text-xs font-bold uppercase tracking-[0.16em] text-teal-700">Account recovery</p>
-            <h2 id="reset-title" className="mt-2 text-xl font-extrabold">Request a reset code</h2>
-            <p className="mt-2 text-sm leading-6 text-slate-600">
-              Enter the email address linked to your TRACE account.
-            </p>
-            <form className="mt-5 space-y-4" onSubmit={handleResetRequest}>
-              <input
-                className="input input-bordered h-12 w-full rounded-xl border-slate-300 bg-white"
-                type="email"
-                autoComplete="email"
-                placeholder="you@example.com"
-                value={resetEmail}
-                onChange={(event) => setResetEmail(event.target.value)}
-                required
-              />
-              {resetMessage && <p role="status" className="text-sm text-emerald-700">{resetMessage}</p>}
-              {resetError && <p role="alert" className="text-sm text-red-700">{resetError}</p>}
-              <button className="btn btn-primary w-full rounded-xl border-0 bg-teal-600 text-white hover:bg-teal-700" type="submit" disabled={resetLoading}>
-                {resetLoading ? <span className="loading loading-spinner loading-sm" /> : "Send reset code"}
-              </button>
-            </form>
-            <p className="mt-4 text-xs leading-5 text-slate-500">
-              For help completing a password reset, contact your TRACE administrator.
-            </p>
+            {resetStep === "request" && (
+              <>
+                <h2 id="reset-title" className="mt-2 text-xl font-extrabold">Request a reset code</h2>
+                <p className="mt-2 text-sm leading-6 text-slate-600">Enter the email address linked to your TRACE account.</p>
+                <form className="mt-5 space-y-4" onSubmit={handleResetRequest}>
+                  <input className="input input-bordered h-12 w-full rounded-xl border-slate-300 bg-white" type="email" autoComplete="email" placeholder="you@example.com" value={resetEmail} onChange={(event) => setResetEmail(event.target.value)} required />
+                  {resetMessage && <p role="status" className="text-sm text-emerald-700">{resetMessage}</p>}
+                  {resetError && <p role="alert" className="text-sm text-red-700">{resetError}</p>}
+                  <button className="btn btn-primary w-full rounded-xl border-0 bg-teal-600 text-white hover:bg-teal-700" type="submit" disabled={resetLoading}>
+                    {resetLoading ? <span className="loading loading-spinner loading-sm" /> : "Send reset code"}
+                  </button>
+                </form>
+              </>
+            )}
+            {resetStep === "otp" && (
+              <>
+                <h2 id="reset-title" className="mt-2 text-xl font-extrabold">Enter the reset code</h2>
+                <p className="mt-2 text-sm leading-6 text-slate-600">Check {resetEmail} for the six-digit code.</p>
+                <form className="mt-5 space-y-4" onSubmit={handleVerifyOtp}>
+                  <input className="input input-bordered h-14 w-full rounded-xl border-slate-300 bg-white text-center text-xl tracking-[0.45em]" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={resetOtp} onChange={(event) => setResetOtp(event.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="000000" required />
+                  {resetMessage && <p role="status" className="text-sm text-emerald-700">{resetMessage}</p>}
+                  {resetError && <p role="alert" className="text-sm text-red-700">{resetError}</p>}
+                  <button className="btn btn-primary w-full rounded-xl border-0 bg-teal-600 text-white hover:bg-teal-700" type="submit" disabled={resetLoading || resetOtp.length !== 6}>
+                    {resetLoading ? <span className="loading loading-spinner loading-sm" /> : "Verify reset code"}
+                  </button>
+                  <button type="button" className="btn btn-ghost w-full text-teal-700" onClick={handleResendOtp} disabled={resetLoading}>Resend OTP</button>
+                </form>
+              </>
+            )}
+            {resetStep === "password" && (
+              <>
+                <h2 id="reset-title" className="mt-2 text-xl font-extrabold">Create a new password</h2>
+                <p className="mt-2 text-sm leading-6 text-slate-600">Choose a password with at least 8 characters.</p>
+                <form className="mt-5 space-y-4" onSubmit={handleResetPassword}>
+                  <input className="input input-bordered h-12 w-full rounded-xl border-slate-300 bg-white" type={resetPasswordsVisible ? "text" : "password"} autoComplete="new-password" placeholder="New password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} minLength={8} required />
+                  <input className="input input-bordered h-12 w-full rounded-xl border-slate-300 bg-white" type={resetPasswordsVisible ? "text" : "password"} autoComplete="new-password" placeholder="Confirm new password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} minLength={8} required />
+                  <button type="button" className="text-sm font-semibold text-teal-700" onClick={() => setResetPasswordsVisible((visible) => !visible)}>{resetPasswordsVisible ? "Hide passwords" : "Show passwords"}</button>
+                  {resetError && <p role="alert" className="text-sm text-red-700">{resetError}</p>}
+                  <button className="btn btn-primary w-full rounded-xl border-0 bg-teal-600 text-white hover:bg-teal-700" type="submit" disabled={resetLoading}>
+                    {resetLoading ? <span className="loading loading-spinner loading-sm" /> : "Reset password"}
+                  </button>
+                </form>
+              </>
+            )}
+            {resetStep === "success" && (
+              <>
+                <h2 id="reset-title" className="mt-2 text-xl font-extrabold text-emerald-700">Password reset successful</h2>
+                <p className="mt-3 text-sm leading-6 text-slate-600">Your password has been reset successfully. Please sign in with your new password.</p>
+                <button type="button" className="btn btn-primary mt-6 w-full rounded-xl border-0 bg-teal-600 text-white" onClick={() => setResetOpen(false)}>Return to sign in</button>
+              </>
+            )}
           </div>
         </div>
       )}

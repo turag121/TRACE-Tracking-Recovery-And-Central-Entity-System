@@ -9,6 +9,7 @@ import { LoginDto } from './dto/login.dto';
 import { UpdateReportStatusDto } from './dto/update-report-status.dto';
 import { UpdateUserStatusDto } from './dto/update-user-status.dto';
 import { AdminService } from './admin.service';
+import { ChangeAdminPasswordDto } from './dto/change-admin-password.dto';
 
 interface AuthenticatedRequest extends Request {
   user: {
@@ -24,6 +25,12 @@ export class AdminController {
   @Post('auth/login')
   login(@Body() dto: LoginDto) {
     return this.adminService.login(dto);
+  }
+
+  @UseGuards(JwtAuthGuard, AdminGuard)
+  @Patch('auth/change-password')
+  changePassword(@Body() dto: ChangeAdminPasswordDto, @Req() request: AuthenticatedRequest) {
+    return this.adminService.changePassword(request.user.sub, dto);
   }
 
   @UseGuards(JwtAuthGuard, AdminGuard)

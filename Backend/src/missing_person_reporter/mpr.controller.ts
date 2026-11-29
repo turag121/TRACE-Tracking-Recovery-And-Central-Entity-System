@@ -28,6 +28,7 @@ import { MprRegistrationDto } from './dto/mpr-registration.dto';
 import { CreateReportDto, UpdateReportDto } from './dto/report.dto';
 import { VerifyMprRegistrationDto } from './dto/verify-mpr-registration.dto';
 import { MprService } from './mpr.service';
+import { ChangeMprPasswordDto } from './dto/change-mpr-password.dto';
 
 interface MprRequest extends Request {
   user: {
@@ -53,6 +54,12 @@ export class MprController {
   @Post('verify-registration')
   verifyRegistration(@Body() dto: VerifyMprRegistrationDto) {
     return this.mprService.completeRegistration(dto.verificationToken, dto.otp);
+  }
+
+  @UseGuards(JwtAuthGuard, MprGuard)
+  @Patch('change-password')
+  changePassword(@Body() dto: ChangeMprPasswordDto, @Req() request: MprRequest) {
+    return this.mprService.changePassword(request.user.sub, dto);
   }
 
   @UseGuards(JwtAuthGuard, MprGuard)

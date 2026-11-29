@@ -18,6 +18,7 @@ import { CreateCaseOfficerDto } from './dto/create-case-officer.dto';
 import { LoginDto } from './dto/login.dto';
 import { UpdateReportStatusDto } from './dto/update-report-status.dto';
 import { UpdateUserStatusDto } from './dto/update-user-status.dto';
+import { ChangeAdminPasswordDto } from './dto/change-admin-password.dto';
 
 @Injectable()
 export class AdminService {
@@ -36,6 +37,18 @@ export class AdminService {
       throw new UnauthorizedException('Invalid admin credentials');
     }
     return { accessToken: this.jwtService.sign({ sub: user.id, role: user.role, username: user.username }) };
+  }
+
+  async changePassword(userId: string, dto: ChangeAdminPasswordDto) {
+    const user = await this.userRepo.findOne({ where: { id: userId, role: UserRole.ADMIN } });
+    if (!user) throw new NotFoundException('Admin account not found');
+    if (!user.isActive) throw new BadRequestException('Admin account is inactive');
+    if (!(await bcrypt.compare(dto.currentPassword, user.password))) {
+      throw new UnauthorizedException('Current password is incorrect');
+    }
+    user.password = await bcrypt.hash(dto.newPassword, 10);
+    await this.userRepo.save(user);
+    return { message: 'Password changed successfully' };
   }
 
   async getDashboard() {
@@ -98,17 +111,26 @@ export class AdminService {
   }
 
   async getReports(status?: ReportStatus) {
-    return this.reportRepo.find({
+    const reports = await this.reportRepo.find({
       where: status ? { status } : undefined,
       relations: { reporter: true, caseOfficer: true },
       order: { createdAt: 'DESC' },
     });
+    return reports.map((report) => ({
+      ...report,
+      reporter: report.reporter ? this.publicUser(report.reporter) : undefined,
+      caseOfficer: report.caseOfficer ? this.publicUser(report.caseOfficer) : undefined,
+    }));
   }
 
   async getReport(id: string) {
     const report = await this.reportRepo.findOne({ where: { id }, relations: { reporter: true, caseOfficer: true } });
     if (!report) throw new NotFoundException('Report not found');
-    return report;
+    return {
+      ...report,
+      reporter: report.reporter ? this.publicUser(report.reporter) : undefined,
+      caseOfficer: report.caseOfficer ? this.publicUser(report.caseOfficer) : undefined,
+    };
   }
 
   async updateReportStatus(id: string, dto: UpdateReportStatusDto, adminId: string) {

@@ -124,9 +124,17 @@ export default function ProtectedDashboard({ role }: { role: UserRole }) {
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-5 py-4 sm:px-8">
           <BrandMark />
-          <button type="button" className="btn btn-ghost rounded-xl text-slate-600" onClick={signOut}>
-            Sign out
-          </button>
+          <div className="flex items-center gap-2">
+            <Link
+              href={`/${role === "CASE_OFFICER" ? "case-officer" : role.toLowerCase()}/settings`}
+              className="btn btn-ghost rounded-xl text-slate-600"
+            >
+              Account Settings
+            </Link>
+            <button type="button" className="btn btn-ghost rounded-xl text-slate-600" onClick={signOut}>
+              Sign out
+            </button>
+          </div>
         </div>
       </header>
       <div className="mx-auto max-w-7xl px-5 py-10 sm:px-8 sm:py-14">

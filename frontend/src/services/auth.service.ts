@@ -151,3 +151,38 @@ export function clearStoredSession(): void {
 export function getDashboardRoute(role: UserRole): string {
   return DASHBOARD_ROUTES[role];
 }
+
+export async function loginAsAdmin(username: string, password: string): Promise<AuthSession> {
+  try {
+    const { data } = await api.post<LoginResponse>("/admin/auth/login", { username, password });
+    if (!data.accessToken) throw new Error("The server did not return an access token.");
+
+    const claims = decodeClaims(data.accessToken);
+    if (claims.role !== "ADMIN" || !claims.sub) {
+      throw new Error("Your account is not authorized to access the Admin portal.");
+    }
+    if (claims.exp && claims.exp * 1000 <= Date.now()) {
+      throw new Error("The sign-in token has expired.");
+    }
+
+    const session: AuthSession = {
+      accessToken: data.accessToken,
+      role: "ADMIN",
+      userId: claims.sub,
+      username: claims.username || username,
+      email: claims.email,
+      expiresAt: claims.exp ? claims.exp * 1000 : undefined,
+    };
+    window.sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    return session;
+  } catch (error: unknown) {
+    if (axios.isAxiosError(error) && !error.response) {
+      throw new Error("Unable to reach TRACE. Check your connection and try again.");
+    }
+    const message = axios.isAxiosError(error) ? getApiErrorMessage(error) : undefined;
+    if (axios.isAxiosError(error) && (error.response?.status === 401 || error.response?.status === 403)) {
+      throw new Error(message || "Invalid Admin username or password.");
+    }
+    throw new Error(message || (error instanceof Error ? error.message : "Admin sign-in failed."));
+  }
+}
