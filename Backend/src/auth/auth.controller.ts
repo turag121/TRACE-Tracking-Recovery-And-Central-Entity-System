@@ -1,6 +1,7 @@
-import { BadRequestException, Body, Controller, Post } from '@nestjs/common';
+import { Body, Controller, Post } from '@nestjs/common';
 import { AuthService } from './auth.service';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
+import { ResendPasswordResetOtpDto } from './dto/resend-password-reset-otp.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { VerifyResetOtpDto } from './dto/verify-reset-otp.dto';
 
@@ -24,10 +25,7 @@ export class AuthController {
   }
 
   @Post('resend-password-reset-otp')
-  resendPasswordResetOtp(@Body('verificationToken') verificationToken: string) {
-    if (!verificationToken) {
-      throw new BadRequestException('verificationToken is required');
-    }
-    return this.authService.resendPasswordResetOtp(verificationToken);
+  resendPasswordResetOtp(@Body() dto: ResendPasswordResetOtpDto) {
+    return this.authService.resendPasswordResetOtp(dto.verificationToken);
   }
 }

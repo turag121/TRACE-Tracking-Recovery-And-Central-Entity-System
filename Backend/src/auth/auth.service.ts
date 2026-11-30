@@ -16,14 +16,16 @@ export class AuthService {
 
   async forgotPassword(dto: ForgotPasswordDto) {
     const user = await this.userRepo.findOne({ where: { email: dto.email } });
-    if (user && user.isActive && user.isEmailVerified) {
-      const verificationToken = await this.emailService.startPasswordReset(user);
-      return {
-        message: 'If an eligible account exists, a password reset code has been sent.',
-        verificationToken,
-      };
-    }
-    return { message: 'If an eligible account exists, a password reset code has been sent.' };
+    const eligibleUser = user && user.isActive && user.isEmailVerified ? user : null;
+    const verificationToken = await this.emailService.startPasswordReset(
+      dto.email,
+      eligibleUser?.id ?? null,
+      eligibleUser !== null,
+    );
+    return {
+      message: 'If an eligible account exists, a password reset code has been sent.',
+      verificationToken,
+    };
   }
 
   verifyResetOtp(verificationToken: string, otp: string) {

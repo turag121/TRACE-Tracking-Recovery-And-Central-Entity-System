@@ -22,6 +22,7 @@ import {
 } from '../entities/volunteer-assignment.entity';
 import { VolunteerTip, VolunteerTipStatus } from '../entities/volunteer-tip.entity';
 import { ChangeVolunteerPasswordDto } from './dto/change-volunteer-password.dto';
+import { hashNewPasswordAfterVerification } from '../auth/password-change.util';
 import { SubmitVolunteerTipDto } from './dto/submit-volunteer-tip.dto';
 import { UpdateVolunteerAssignmentStatusDto } from './dto/update-volunteer-assignment-status.dto';
 import { UpdateVolunteerProfileDto } from './dto/update-volunteer-profile.dto';
@@ -331,10 +332,12 @@ export class VolunteerService {
 
   async changePassword(userId: string, dto: ChangeVolunteerPasswordDto) {
     const user = await this.getVolunteer(userId);
-    if (!(await bcrypt.compare(dto.currentPassword, user.password))) {
-      throw new UnauthorizedException('Current password is incorrect');
-    }
-    user.password = await bcrypt.hash(dto.newPassword, 10);
+    if (!user.isActive) throw new ForbiddenException('Volunteer account is inactive');
+    user.password = await hashNewPasswordAfterVerification(
+      user,
+      dto.currentPassword,
+      dto.newPassword,
+    );
     await this.userRepo.save(user);
     return { message: 'Password changed successfully' };
   }

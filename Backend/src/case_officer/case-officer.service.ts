@@ -26,6 +26,7 @@ import { AssignVolunteerDto } from './dto/assign-volunteer.dto';
 import { CaseOfficerLoginDto } from './dto/case-officer-login.dto';
 import { CaseOfficerMessageDto } from './dto/case-officer-message.dto';
 import { ChangeCaseOfficerPasswordDto } from './dto/change-case-officer-password.dto';
+import { hashNewPasswordAfterVerification } from '../auth/password-change.util';
 import { FoundPersonDto } from './dto/found-person.dto';
 import { RejectReportDto } from './dto/reject-report.dto';
 import { RejectVolunteerRequestDto } from './dto/reject-volunteer-request.dto';
@@ -437,10 +438,11 @@ export class CaseOfficerService {
 
   async changePassword(userId: string, dto: ChangeCaseOfficerPasswordDto) {
     const officer = await this.getOfficer(userId);
-    if (!(await bcrypt.compare(dto.currentPassword, officer.password))) {
-      throw new UnauthorizedException('Current password is incorrect');
-    }
-    officer.password = await bcrypt.hash(dto.newPassword, 10);
+    officer.password = await hashNewPasswordAfterVerification(
+      officer,
+      dto.currentPassword,
+      dto.newPassword,
+    );
     await this.userRepo.save(officer);
     return { message: 'Password changed successfully.' };
   }

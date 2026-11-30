@@ -5,6 +5,7 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -36,6 +37,7 @@ export interface RegistrationData {
 @Injectable()
 export class EmailService {
   private readonly transporter: nodemailer.Transporter;
+  private readonly logger = new Logger(EmailService.name);
 
   constructor(
     @InjectRepository(EmailVerification)
@@ -68,15 +70,37 @@ export class EmailService {
     );
   }
 
-  async startPasswordReset(user: User) {
-    await this.invalidateActiveRecords(user.email, EmailVerificationPurpose.PASSWORD_RESET);
-    return this.createAndSendOtp(
-      user.email,
-      EmailVerificationPurpose.PASSWORD_RESET,
-      null,
-      user.id,
-      null,
-    );
+  async startPasswordReset(email: string, userId: string | null, sendEmail: boolean) {
+    await this.assertPasswordResetRequestAllowed(email);
+    await this.invalidatePasswordResetRecords(email);
+    try {
+      return await this.createAndSendOtp(
+        email,
+        EmailVerificationPurpose.PASSWORD_RESET,
+        null,
+        userId,
+        null,
+        sendEmail,
+      );
+    } catch (error) {
+      if (
+        !sendEmail ||
+        !(error instanceof BadRequestException) ||
+        error.message !== 'Verification email could not be sent. Please try again.'
+      ) {
+        throw error;
+      }
+      this.logger.error('Password reset email delivery failed');
+      await this.invalidatePasswordResetRecords(email);
+      return this.createAndSendOtp(
+        email,
+        EmailVerificationPurpose.PASSWORD_RESET,
+        null,
+        null,
+        null,
+        false,
+      );
+    }
   }
 
   async verifyRegistrationOtp(token: string, otp: string, role: VerificationRole) {
@@ -90,6 +114,10 @@ export class EmailService {
   async verifyPasswordResetOtp(token: string, otp: string) {
     const record = await this.verifyOtpRecord(token, otp, EmailVerificationPurpose.PASSWORD_RESET, true);
     if (!record.userId) throw new BadRequestException('Invalid password reset verification');
+    const user = await this.userRepo.findOne({ where: { id: record.userId } });
+    if (!user || !user.isActive || !user.isEmailVerified) {
+      throw new BadRequestException('Unable to reset password for this account');
+    }
 
     return {
       resetToken: this.jwtService.sign(
@@ -124,6 +152,9 @@ export class EmailService {
 
       const user = await manager.findOne(User, { where: { id: record.userId } });
       if (!user) throw new NotFoundException('User not found');
+      if (!user.isActive || !user.isEmailVerified) {
+        throw new BadRequestException('Unable to reset password for this account');
+      }
       user.password = await bcrypt.hash(newPassword, 10);
       record.verificationData = { passwordResetCompleted: 'true' };
       await manager.save(user);
@@ -134,19 +165,39 @@ export class EmailService {
 
   async resendOtp(token: string, purpose: EmailVerificationPurpose) {
     const record = this.verifyToken(token, purpose);
-    const current = await this.verificationRepo.findOne({ where: { id: record.sub } });
-    if (!current || current.isUsed) throw new BadRequestException('Verification is no longer active');
-    if (current.createdAt.getTime() > Date.now() - 60 * 1000) {
-      throw new HttpException('Please wait before requesting another code', HttpStatus.TOO_MANY_REQUESTS);
-    }
+    const current = await this.dataSource.transaction(async (manager) => {
+      const activeRecord = await manager.findOne(EmailVerification, {
+        where: { id: record.sub, purpose, isUsed: false },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!activeRecord) throw new BadRequestException('Verification is no longer active');
+      if (activeRecord.expiresAt.getTime() < Date.now()) {
+        throw new BadRequestException('Verification code has expired');
+      }
+      if (activeRecord.createdAt.getTime() > Date.now() - 60 * 1000) {
+        throw new HttpException('Please wait before requesting another code', HttpStatus.TOO_MANY_REQUESTS);
+      }
 
-    const count = await this.verificationRepo
-      .createQueryBuilder('verification')
-      .where('verification.email = :email', { email: current.email })
-      .andWhere('verification.purpose = :purpose', { purpose })
-      .andWhere('verification.createdAt > :since', { since: new Date(Date.now() - 60 * 60 * 1000) })
-      .getCount();
-    if (count >= 5) throw new HttpException('Too many verification requests', HttpStatus.TOO_MANY_REQUESTS);
+      const count = await manager
+        .createQueryBuilder(EmailVerification, 'verification')
+        .where('verification.email = :email', { email: activeRecord.email })
+        .andWhere('verification.purpose = :purpose', { purpose })
+        .andWhere('verification.createdAt > :since', { since: new Date(Date.now() - 60 * 60 * 1000) })
+        .getCount();
+      if (count >= 5) throw new HttpException('Too many verification requests', HttpStatus.TOO_MANY_REQUESTS);
+
+      activeRecord.isUsed = true;
+      if (purpose === EmailVerificationPurpose.PASSWORD_RESET) {
+        activeRecord.verificationData = { passwordResetInvalidated: 'true' };
+      }
+      return manager.save(activeRecord);
+    });
+
+    if (purpose === EmailVerificationPurpose.PASSWORD_RESET) {
+      await this.invalidatePasswordResetRecords(current.email);
+    } else {
+      await this.invalidateActiveRecords(current.email, purpose);
+    }
 
     return {
       verificationToken: await this.createAndSendOtp(
@@ -154,7 +205,10 @@ export class EmailService {
         purpose,
         current.role,
         current.userId,
-        current.verificationData as unknown as RegistrationData | null,
+        purpose === EmailVerificationPurpose.PASSWORD_RESET
+          ? null
+          : current.verificationData as unknown as RegistrationData | null,
+        purpose !== EmailVerificationPurpose.PASSWORD_RESET || current.userId !== null,
       ),
     };
   }
@@ -173,6 +227,7 @@ export class EmailService {
     role: VerificationRole | null,
     userId: string | null,
     verificationData: RegistrationData | null,
+    sendEmail = true,
   ) {
     const otp = randomInt(100000, 1000000).toString();
     const record = await this.verificationRepo.save(this.verificationRepo.create({
@@ -188,11 +243,13 @@ export class EmailService {
       attempts: 0,
     }));
 
-    try {
-      await this.sendEmail(email, 'TRACE - Email Verification Code', `Your TRACE verification code is ${otp}. It expires in 5 minutes.`);
-    } catch {
-      await this.verificationRepo.delete(record.id);
-      throw new BadRequestException('Verification email could not be sent. Please try again.');
+    if (sendEmail) {
+      try {
+        await this.sendEmail(email, 'TRACE - Email Verification Code', `Your TRACE verification code is ${otp}. It expires in 5 minutes.`);
+      } catch {
+        await this.verificationRepo.delete(record.id);
+        throw new BadRequestException('Verification email could not be sent. Please try again.');
+      }
     }
     return this.jwtService.sign(
       { sub: record.id, purpose },
@@ -240,6 +297,35 @@ export class EmailService {
       .where('email = :email', { email })
       .andWhere('purpose = :purpose', { purpose })
       .andWhere('isUsed = false')
+      .execute();
+  }
+
+  private async assertPasswordResetRequestAllowed(email: string) {
+    const recent = await this.verificationRepo
+      .createQueryBuilder('verification')
+      .where('verification.email = :email', { email })
+      .andWhere('verification.purpose = :purpose', { purpose: EmailVerificationPurpose.PASSWORD_RESET })
+      .andWhere('verification.createdAt > :since', { since: new Date(Date.now() - 60 * 60 * 1000) })
+      .orderBy('verification.createdAt', 'DESC')
+      .getMany();
+    if (recent[0] && recent[0].createdAt.getTime() > Date.now() - 60 * 1000) {
+      throw new HttpException('Please wait before requesting another code', HttpStatus.TOO_MANY_REQUESTS);
+    }
+    if (recent.length >= 5) {
+      throw new HttpException('Too many verification requests', HttpStatus.TOO_MANY_REQUESTS);
+    }
+  }
+
+  private async invalidatePasswordResetRecords(email: string) {
+    await this.verificationRepo
+      .createQueryBuilder()
+      .update(EmailVerification)
+      .set({
+        isUsed: true,
+        verificationData: { passwordResetInvalidated: 'true' },
+      })
+      .where('email = :email', { email })
+      .andWhere('purpose = :purpose', { purpose: EmailVerificationPurpose.PASSWORD_RESET })
       .execute();
   }
 

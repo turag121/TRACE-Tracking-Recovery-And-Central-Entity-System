@@ -25,6 +25,20 @@ export default function LoginForm() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [resetPasswordsVisible, setResetPasswordsVisible] = useState(false);
 
+  function closeResetDialog() {
+    setResetOpen(false);
+    setResetStep("request");
+    setResetEmail("");
+    setResetToken("");
+    setResetOtp("");
+    setResetAuthorization("");
+    setNewPassword("");
+    setConfirmPassword("");
+    setResetPasswordsVisible(false);
+    setResetMessage("");
+    setResetError("");
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
@@ -56,16 +70,14 @@ export default function LoginForm() {
     setResetLoading(true);
 
     try {
-      const { data } = await api.post<{ verificationToken?: string }>("/auth/forgot-password", {
+      const { data } = await api.post<{ verificationToken: string }>("/auth/forgot-password", {
         email: resetEmail.trim(),
       });
       setResetMessage(
         "If an eligible account exists, a password reset code has been sent to that email.",
       );
-      if (data.verificationToken) {
-        setResetToken(data.verificationToken);
-        setResetStep("otp");
-      }
+      setResetToken(data.verificationToken);
+      setResetStep("otp");
     } catch (requestError: unknown) {
       setResetError(
         getApiErrorMessage(requestError) ||
@@ -269,14 +281,14 @@ export default function LoginForm() {
             type="button"
             className="modal-backdrop"
             aria-label="Close password reset dialog"
-            onClick={() => setResetOpen(false)}
+            onClick={closeResetDialog}
           />
           <div className="modal-box relative max-w-md rounded-3xl bg-white p-7 text-slate-900">
             <button
               type="button"
               className="btn btn-circle btn-ghost btn-sm absolute right-4 top-4"
               aria-label="Close"
-              onClick={() => setResetOpen(false)}
+              onClick={closeResetDialog}
             >
               ×
             </button>
@@ -329,7 +341,7 @@ export default function LoginForm() {
               <>
                 <h2 id="reset-title" className="mt-2 text-xl font-extrabold text-emerald-700">Password reset successful</h2>
                 <p className="mt-3 text-sm leading-6 text-slate-600">Your password has been reset successfully. Please sign in with your new password.</p>
-                <button type="button" className="btn btn-primary mt-6 w-full rounded-xl border-0 bg-teal-600 text-white" onClick={() => setResetOpen(false)}>Return to sign in</button>
+                <button type="button" className="btn btn-primary mt-6 w-full rounded-xl border-0 bg-teal-600 text-white" onClick={closeResetDialog}>Return to sign in</button>
               </>
             )}
           </div>

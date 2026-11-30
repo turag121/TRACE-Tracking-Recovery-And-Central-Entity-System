@@ -19,6 +19,7 @@ import { LoginDto } from './dto/login.dto';
 import { UpdateReportStatusDto } from './dto/update-report-status.dto';
 import { UpdateUserStatusDto } from './dto/update-user-status.dto';
 import { ChangeAdminPasswordDto } from './dto/change-admin-password.dto';
+import { hashNewPasswordAfterVerification } from '../auth/password-change.util';
 
 @Injectable()
 export class AdminService {
@@ -43,10 +44,11 @@ export class AdminService {
     const user = await this.userRepo.findOne({ where: { id: userId, role: UserRole.ADMIN } });
     if (!user) throw new NotFoundException('Admin account not found');
     if (!user.isActive) throw new BadRequestException('Admin account is inactive');
-    if (!(await bcrypt.compare(dto.currentPassword, user.password))) {
-      throw new UnauthorizedException('Current password is incorrect');
-    }
-    user.password = await bcrypt.hash(dto.newPassword, 10);
+    user.password = await hashNewPasswordAfterVerification(
+      user,
+      dto.currentPassword,
+      dto.newPassword,
+    );
     await this.userRepo.save(user);
     return { message: 'Password changed successfully' };
   }
